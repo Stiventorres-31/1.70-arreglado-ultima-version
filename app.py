@@ -9,6 +9,21 @@ TOKEN = "8632510895:AAF6FcB56KBiZBYHQcMHnqDyYIv86qfwBGo"
 CHAT_ID = "-1003771702592"
 URL_API = "https://aviator-round-production.up.railway.app/api/aviator/rounds/1?limit=10"
 
+# --- WEBHOOK EXTERNO (Sergio) ---
+WEBHOOK_URL = "https://api.grupoaviatorcolombia.com/api/signals/ingest"
+
+def emit_webhook(event_type, **fields):
+    """Envía la misma señal/gale/win/loss al sistema externo de Sergio.
+    Si falla, no rompe el bot principal."""
+    try:
+        requests.post(
+            WEBHOOK_URL,
+            json={"type": event_type, **fields},
+            timeout=5,
+        )
+    except Exception as e:
+        print(f"⚠️ Webhook error: {e}")
+
 # --- PARÁMETROS DE ESTRATEGIA ---
 BANKROLL = 1000000
 STAKE_1 = 0.01   # 1% de la banca
@@ -26,7 +41,7 @@ class AviatorInfinityBot:
         self.balance = BANKROLL
         self.profit = 0
         self.history_signals = []
-        
+
         # Estados de la operación
         self.entrada_en_curso = False
         self.gale_pendiente = False
@@ -73,7 +88,7 @@ class AviatorInfinityBot:
         for s in self.history_signals:
             icon = "✅" if s['status'] == 'win' else "❌"
             msg += f"{icon} Multiplicador: {s['res']:.2f}x (G{s['gale']})\n"
-        
+
         self.enviar_telegram(msg)
         self.history_signals = []
 
@@ -99,7 +114,7 @@ class AviatorInfinityBot:
         # 🧊 COOLDOWN BASE
         # ==============================
         rondas_desde_ultima = self.round_count - self.last_trade_round
-        
+
         if rondas_desde_ultima < 5:
             return False
 
@@ -186,7 +201,7 @@ class AviatorInfinityBot:
 
     def ejecutar_ciclo(self):
         print("🚀 Bot Aviator Infinity 24/7 iniciado...")
-        
+
         while True:
             try:
                 # 1. Control de Pausa
@@ -213,7 +228,7 @@ class AviatorInfinityBot:
                 if ronda_id == self.last_id_procesado:
                     time.sleep(1) # Esperar que la API actualice la siguiente ronda
                     continue
-                
+
                 # Si llegamos aquí, es una ronda nueva
                 self.last_id_procesado = ronda_id
                 self.round_count += 1
@@ -227,11 +242,13 @@ class AviatorInfinityBot:
                         self.history_signals.append({'status': 'win', 'gale': 0, 'res': ronda_val})
                         self.trades_history.append("win")
                         self.msg_win(ronda_val)
+                        emit_webhook("win", result=ronda_val, gale=0, target=TARGET_MULTIPLIER)
                         self.entrada_en_curso = False
                     else:
                         # Falló la primera, activar Gale
                         self.gale_pendiente = True
                         self.msg_gale()
+                        emit_webhook("gale", gale_number=1, target=TARGET_MULTIPLIER, max_gales=1)
                     continue
 
                 elif self.gale_pendiente:
@@ -241,15 +258,17 @@ class AviatorInfinityBot:
                         self.history_signals.append({'status': 'win', 'gale': 1, 'res': ronda_val})
                         self.trades_history.append("win")
                         self.msg_win(ronda_val)
+                        emit_webhook("win", result=ronda_val, gale=1, target=TARGET_MULTIPLIER)
                     else:
                         perdida_total = (BANKROLL * STAKE_1) + (BANKROLL * STAKE_2)
                         self.profit -= perdida_total
                         self.history_signals.append({'status': 'loss', 'gale': 1, 'res': ronda_val})
                         self.trades_history.append("loss")
                         self.msg_loss(ronda_val)
+                        emit_webhook("loss", result=ronda_val, gale=1, target=TARGET_MULTIPLIER)
                         # Continuar sin pausa tras pérdida de ciclo
                         pass
-                    
+
                     self.entrada_en_curso = False
                     self.gale_pendiente = False
                     continue
@@ -260,6 +279,7 @@ class AviatorInfinityBot:
                 historial_cronologico = historial_completo[::-1]
                 if self.filtro_pro_170(historial_cronologico):
                     self.msg_entrada()
+                    emit_webhook("signal", entry_after=ronda_val, target=TARGET_MULTIPLIER, max_gales=1)
                     self.entrada_en_curso = True
                     self.last_trade_round = self.round_count
 
